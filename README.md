@@ -4,6 +4,19 @@
 
 [![Live Demo](https://img.shields.io/badge/Live_Demo-Visit_Site-2ea44f?style=for-the-badge&logo=googlechrome&logoColor=white)](https://omnichannel-1t6b.onrender.com/login)
 
+## Try the live demo
+
+Open the [login page](https://omnichannel-1t6b.onrender.com/login) and sign in with:
+
+- **Email:** `recruiter.demo@omnichannel.example`
+- **Password:** the demo password supplied with this CV/portfolio. It is kept in the deployment's
+  secret configuration, not in this public repository.
+
+The "Acme Support" demo workspace is pre-seeded with sample contacts, conversations, messages,
+tags, knowledge-base articles, automation rules and saved replies, so there is plenty to review.
+The free hosting instance sleeps after inactivity — the first open may take about 50 seconds to
+wake up.
+
 ## What this is
 
 Omnichannel is a SaaS platform for small and medium-sized businesses that unifies customer
