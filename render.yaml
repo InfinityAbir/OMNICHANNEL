@@ -1,18 +1,29 @@
-# Render Blueprint — one Postgres database + one Docker web service that serves both the API
-# and the built Angular SPA (see repo-root Dockerfile and Program.cs's MapFallbackToFile). Same
-# origin for frontend and backend, so no CORS config is needed between them; Cors:AllowedOrigins
-# stays empty (its existing default) unless a future separate client needs cross-origin access.
+# Render Blueprint — one Docker web service that serves both the API and the built Angular SPA
+# (see repo-root Dockerfile and Program.cs's MapFallbackToFile). Same origin for frontend and
+# backend, so no CORS config is needed between them; Cors:AllowedOrigins stays empty (its existing
+# default) unless a future separate client needs cross-origin access.
 #
-# To deploy: in the Render dashboard, "New" -> "Blueprint", point it at this repo. Render reads
-# this file and provisions both resources. After the first deploy, fill in the "sync: false"
-# secrets below in the web service's Environment tab (Render prompts for these during Blueprint
-# setup) — see docs/deployment.md for what each one is and where to get it.
+# Postgres is supplied as a secret connection string rather than provisioned by this Blueprint.
+# Use any standard Postgres provider (Neon is what the live deployment uses); Render Postgres also
+# works. See docs/deployment.md for setup. For an existing service, change the env var directly in
+# the Render dashboard — re-applying this Blueprint is not required and can prompt for secrets again.
+#
+# To deploy a fresh copy: in the Render dashboard, "New" -> "Blueprint", point it at this repo,
+# fill in the "sync: false" secrets when prompted, then Apply.
 
-databases:
-  - name: omnichannel-db
-    plan: free
-    databaseName: omnichannel
-    user: omnichannel
+# A Render-managed database is optional now; it is commented out so a Blueprint apply never
+# provisions a second, unused database. To use Render Postgres instead of an external provider,
+# uncomment this block and replace the ConnectionStrings__Default entry below with:
+#   - key: ConnectionStrings__Default
+#     fromDatabase:
+#       name: omnichannel-db
+#       property: connectionString
+#
+# databases:
+#   - name: omnichannel-db
+#     plan: free
+#     databaseName: omnichannel
+#     user: omnichannel
 
 services:
   - type: web
@@ -25,10 +36,10 @@ services:
     envVars:
       - key: ASPNETCORE_ENVIRONMENT
         value: Production
+      # libpq URI ("postgres://...") or Npgsql keyword=value form, including SSL options (e.g.
+      # sslmode=require). Program.cs normalizes URIs and preserves their query parameters.
       - key: ConnectionStrings__Default
-        fromDatabase:
-          name: omnichannel-db
-          property: connectionString
+        sync: false
       # Applies pending EF Core migrations on every startup — the pragmatic default for a
       # single-instance deploy with no separate migration-tooling step available; MigrateAsync
       # only applies migrations not already recorded as run, so this is safe to leave on. Set to

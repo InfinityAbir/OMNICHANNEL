@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Omnichannel.Domain\Omnichannel.Domain.csproj" />
     <ProjectReference Include="..\..\src\Omnichannel.Application\Omnichannel.Application.csproj" />
+    <ProjectReference Include="..\..\src\Omnichannel.Infrastructure\Omnichannel.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>

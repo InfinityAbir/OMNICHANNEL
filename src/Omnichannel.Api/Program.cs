@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Omnichannel.Api.Authorization;
 using Omnichannel.Api.Endpoints;
+using Omnichannel.Application.Abstractions;
 using Omnichannel.Infrastructure.Realtime;
 using Omnichannel.Api.Middleware;
 using Omnichannel.Application;
@@ -19,29 +20,34 @@ using Omnichannel.Infrastructure.Widget;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
+using Pgvector.EntityFrameworkCore;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// ---- Connection string normalization: Render's fromDatabase.connectionString is a libpq-style
-// URI ("postgres://user:pass@host:port/db"), but Npgsql's connection-string builder only accepts
-// keyword=value pairs and throws a low-level, unhelpful parse error on a URI. Converts in place
-// so every other reader of ConnectionStrings:Default (AddInfrastructure, the health check) sees
-// the already-normalized value without knowing this happened. Local dev's own
-// ConnectionStrings__Default (already keyword=value, see .env.example) passes through untouched.
+// ---- Connection string normalization: Render's fromDatabase.connectionString and Neon's
+// connection string are libpq-style URIs ("postgres://user:pass@host:port/db?sslmode=require"),
+// but Npgsql only accepts keyword=value pairs. Converts in place so every other reader of
+// ConnectionStrings:Default (AddInfrastructure, the health check) sees the already-normalized
+// value without knowing this happened. URI query options such as sslmode/channel_binding are
+// preserved; keyword=value strings (local dev, see .env.example) pass through untouched.
+// Local dev convenience: neon deploy writes DATABASE_URL* into .env.local; .NET does not load
+// that file by itself. Values already in the real environment or Render config win.
+NeonConnectionStrings.LoadEnvFile(builder.Configuration);
+NeonConnectionStrings.Apply(builder.Configuration);
+
 var rawConnectionString = builder.Configuration.GetConnectionString("Default");
-if (!string.IsNullOrWhiteSpace(rawConnectionString)
-    && (rawConnectionString.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase)
-        || rawConnectionString.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase)))
+var normalizedConnectionString = PostgresConnectionString.Normalize(rawConnectionString);
+if (!ReferenceEquals(normalizedConnectionString, rawConnectionString))
 {
-    var uri = new Uri(rawConnectionString);
-    var userInfo = uri.UserInfo.Split(':', 2);
-    var username = Uri.UnescapeDataString(userInfo[0]);
-    var password = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : string.Empty;
-    var database = uri.AbsolutePath.TrimStart('/');
-    var port = uri.Port == -1 ? 5432 : uri.Port;
-    builder.Configuration["ConnectionStrings:Default"] =
-        $"Host={uri.Host};Port={port};Database={database};Username={username};Password={password}";
+    builder.Configuration["ConnectionStrings:Default"] = normalizedConnectionString;
+}
+
+var rawMigrationsConnectionString = builder.Configuration.GetConnectionString("Migrations");
+var normalizedMigrationsConnectionString = PostgresConnectionString.Normalize(rawMigrationsConnectionString);
+if (!ReferenceEquals(normalizedMigrationsConnectionString, rawMigrationsConnectionString))
+{
+    builder.Configuration["ConnectionStrings:Migrations"] = normalizedMigrationsConnectionString;
 }
 
 // ---- Logging (Serilog, structured, console sink; OTLP export handled by OpenTelemetry below) ----
@@ -406,7 +412,23 @@ using (var scope = app.Services.CreateScope())
         || builder.Configuration.GetValue<bool>("RunMigrationsOnStartup");
     if (autoMigrate)
     {
-        await db.Database.MigrateAsync();
+        var migrationsConnectionString = builder.Configuration.GetConnectionString("Migrations");
+        if (string.IsNullOrWhiteSpace(migrationsConnectionString))
+        {
+            await db.Database.MigrateAsync();
+        }
+        else
+        {
+            // Neon's pooled endpoint (DATABASE_URL) uses PgBouncer in transaction mode, which
+            // can't support session-level DDL safely. Migrations use the direct endpoint mapped
+            // above from DATABASE_URL_UNPOOLED; the rest of the app keeps using the pooled one.
+            var migrationOptions = new DbContextOptionsBuilder<AppDbContext>()
+                .UseNpgsql(migrationsConnectionString, o => o.UseVector())
+                .Options;
+            await using var migrationDb = new AppDbContext(
+                migrationOptions, scope.ServiceProvider.GetRequiredService<ITenantContext>());
+            await migrationDb.Database.MigrateAsync();
+        }
     }
 
     await RoleSeeder.SeedAsync(db, CancellationToken.None);
@@ -416,6 +438,28 @@ using (var scope = app.Services.CreateScope())
 // requests would race the background refresh service's own first tick and see an empty key set
 // (rejecting every token as unsigned/untrusted rather than failing open or closed predictably).
 await app.Services.GetRequiredService<Omnichannel.Infrastructure.Security.JwtSigningKeyRefreshService>().RefreshAsync(CancellationToken.None);
+
+// ---- Opt-in demo workspace for review/portfolio deployments ----
+// Credentials come only from configuration (Demo:Email / Demo:Password), never from source code.
+// The seeder reuses the real registration flow and skips itself if the demo user already exists.
+if (builder.Configuration.GetValue<bool>("Demo:Enabled"))
+{
+    var demoEmail = builder.Configuration["Demo:Email"];
+    var demoPassword = builder.Configuration["Demo:Password"];
+    if (string.IsNullOrWhiteSpace(demoEmail) || string.IsNullOrWhiteSpace(demoPassword))
+    {
+        throw new InvalidOperationException("Demo:Enabled requires Demo:Email and Demo:Password to be configured.");
+    }
+
+    using var demoScope = app.Services.CreateScope();
+    await demoScope.ServiceProvider.GetRequiredService<DemoDataSeeder>().SeedAsync(
+        demoEmail,
+        demoPassword,
+        builder.Configuration["Demo:DisplayName"] ?? "Demo Owner",
+        builder.Configuration["Demo:BusinessName"] ?? "Acme Support",
+        builder.Configuration["Demo:ConfirmationLinkBase"],
+        CancellationToken.None);
+}
 
 // Operational command mode (ADR-0029): rotates the JWT signing key ring and exits — never starts
 // Kestrel. Deliberately not an HTTP endpoint: rotation is a platform-wide action affecting every

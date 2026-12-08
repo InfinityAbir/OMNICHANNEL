@@ -65,6 +65,8 @@ public static class DependencyInjection
         services.AddScoped<ITenantContext, ScopedTenantContext>();
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         services.AddScoped<IIdentityService, IdentityService>();
+        // Opt-in demo workspace seeder (flag checked by the host before it is ever resolved).
+        services.AddScoped<DemoDataSeeder>();
         services.AddScoped<IRefreshTokenStore, RefreshTokenStore>();
         // Scoped, not Singleton (ADR-0029 changed this): both now take IJwtSigningKeyStore
         // (Scoped, it uses a scoped AppDbContext) as a fallback for the rare case
